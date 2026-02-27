@@ -1,0 +1,23 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-brand-bg text-brand-text-primary antialiased;
+  }
+}
+
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { @apply bg-brand-bg; }
+::-webkit-scrollbar-thumb { @apply bg-brand-border rounded-full hover:bg-brand-primary/50 transition-colors; }
+
+/* Custom Badge Classes */
+.badge-high   { @apply px-2.5 py-1 rounded-full text-xs font-semibold bg-red-500/10 text-red-400 border border-red-500/20 shadow-[0_0_10px_rgba(239,68,68,0.2)]; }
+.badge-medium { @apply px-2.5 py-1 rounded-full text-xs font-semibold bg-yellow-500/10 text-yellow-400 border border-yellow-500/20 shadow-[0_0_10px_rgba(245,158,11,0.2)]; }
+.badge-low    { @apply px-2.5 py-1 rounded-full text-xs font-semibold bg-brand-success/10 text-brand-success border border-brand-success/20 shadow-[0_0_10px_rgba(16,185,129,0.2)]; }
+
+/* Legacy Card Class Support - Now Enhanced */
+.card {
+  @apply bg-brand-surface border border-brand-border rounded-2xl p-6 shadow-sm transition-all duration-300 hover:shadow-lg hover:border-brand-primary/20 relative overflow-hidden;
+}

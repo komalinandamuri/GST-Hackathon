@@ -1,0 +1,12 @@
+node_modules/ 
+.env 
+.vite/ 
+dist/ 
+node_modules/ 
+gst-graph-recon/react-dashboard/node_modules/ 
+node_modules/ 
+.venv/ 
+.env 
+dist/ 
+build/ 
+__pycache__/ 

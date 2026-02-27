@@ -1,0 +1,819 @@
+================================================================================
+        GST KNOWLEDGE GRAPH RECONCILIATION ENGINE — FULL PROJECT EXPLANATION
+================================================================================
+Project Name  : GST Graph Reconciliation (gst-graph-recon)
+Purpose       : Enterprise-grade GST reconciliation using a Neo4j Knowledge Graph
+Tech Stack    : Python · Neo4j · FastAPI · React (Vite) · Scikit-learn · Pandas
+Author Notes  : Built for ACM2 BTech project; demonstrates that GST reconciliation
+                is fundamentally a GRAPH TRAVERSAL problem, not flat table matching.
+================================================================================
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  PART 0 — WHAT PROBLEM ARE WE SOLVING?
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+In India's Goods and Services Tax (GST) system, businesses must:
+  1. File GSTR-1 : Report every invoice they ISSUED (sold) to buyers.
+  2. File GSTR-2B: The government generates this for buyers. It contains all
+                   invoices their suppliers filed in GSTR-1. Buyers can claim
+                   Input Tax Credit (ITC) only on these matched invoices.
+  3. File GSTR-3B: Pay net GST liability to government (Output Tax - ITC).
+
+The reconciliation challenge:
+  - A buyer may have an invoice in GSTR-2B and claim ITC, but the supplier
+    never reported it in GSTR-1. → ITC is INVALID. That's a legal problem.
+  - A supplier may file GSTR-1 (report outward supplies) but never file GSTR-3B
+    (never actually PAY the tax). → Buyer gets credit for tax never deposited.
+  - Tax amounts in GSTR-1 and GSTR-2B may differ. → Excess ITC is ineligible.
+  - High-value invoices (above ₹5 lakh) must have an IRN (e-Invoice number)
+    from the govt's IRP portal. Without it, the invoice is legally invalid.
+
+Traditional approach: VLOOKUP in Excel across multiple flat files. This fails at
+scale, misses multi-entity patterns, is error-prone, and cannot detect fraud
+networks spanning multiple GSTINs (tax entities).
+
+Our approach: Model the entire ecosystem as a KNOWLEDGE GRAPH in Neo4j, then run
+multi-hop Cypher traversals to detect mismatches, score risk, and generate
+machine-readable audit trails — all in real time via a REST API + React dashboard.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  PART 1 — PROJECT FOLDER STRUCTURE (what each file/folder does)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+gst-graph-recon/
+│
+├── run.py                  ← Single bootstrap entry point.
+│                             Run: python run.py pipeline
+│                             Commands: schema | ingest | reconcile | pipeline
+│
+├── requirements.txt        ← All Python dependencies (Neo4j, FastAPI, Pandas, etc.)
+│
+├── data/                   ← Mock CSV input files (the raw data we process)
+│   ├── gstr1.csv           ← Supplier outward supply invoices
+│   ├── gstr2b.csv          ← Buyer inward supply / ITC claims
+│   ├── gstr3b.csv          ← Supplier net tax paid summary
+│   ├── einvoice.csv        ← IRN records from IRP portal
+│   ├── ewaybill.csv        ← E-Way Bill transport documents
+│   └── purchase_register.csv ← Internal purchase register
+│
+├── tools/
+│   └── generate_mock_data.py ← Script to generate realistic fake GST data with
+│                               intentional mismatches injected for testing.
+│
+├── graph/                  ← Neo4j database layer (all graph operations)
+│   ├── connection.py       ← Thread-safe Neo4j driver with connection pooling
+│   ├── schema.py           ← Graph constraints and indexes
+│   └── queries.py          ← ALL Cypher queries in one place (no raw Cypher elsewhere)
+│
+├── ingestion/
+│   └── load_data.py        ← Reads CSVs → builds the knowledge graph in Neo4j
+│
+├── reconciliation/
+│   ├── engine.py           ← Orchestrates all mismatch detectors + writes results back
+│   ├── risk_scoring.py     ← Rule-based scoring (each mismatch type has a score)
+│   └── explainability.py   ← Generates human-readable audit explanations
+│
+├── ml/                     ← Machine Learning layer (on top of reconciliation)
+│   ├── features.py         ← Extracts feature vectors from the graph for ML
+│   ├── anomaly_detector.py ← Isolation Forest anomaly detection on invoices
+│   ├── vendor_predictor.py ← Logistic Regression to predict vendor risk
+│   └── trend_analyzer.py   ← Quarter-over-quarter compliance trend analysis
+│
+├── api/
+│   └── main.py             ← FastAPI REST API server (port 8000)
+│                             All endpoints; no business logic here, just routing.
+│
+├── dashboard/
+│   └── app.py              ← Streamlit dashboard (Python-only, quick prototype)
+│
+└── react-dashboard/        ← Production React + Vite + Tailwind CSS dashboard
+    ├── src/
+    │   ├── App.jsx         ← Root app with React Router setup
+    │   ├── api.jsx         ← All API calls (axios) + helper formatters
+    │   ├── pages/
+    │   │   ├── Overview.jsx   ← Summary KPIs and charts
+    │   │   ├── Mismatches.jsx ← Table of all flagged invoices
+    │   │   ├── VendorRisk.jsx ← Vendor compliance scorecard
+    │   │   ├── AuditTrail.jsx ← Per-invoice full audit log
+    │   │   ├── MLInsights.jsx ← ML anomaly + prediction results
+    │   │   └── Admin.jsx      ← Trigger ingest/reconcile from browser
+    │   └── components/
+    │       ├── Sidebar.jsx    ← Navigation sidebar
+    │       └── ui/            ← Animated UI components (background-beams, etc.)
+    └── package.json        ← Node dependencies (React, Vite, Tailwind, Recharts)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  PART 2 — THE KNOWLEDGE GRAPH SCHEMA (how data is modeled in Neo4j)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Instead of storing flat tables, we model GSTINs, invoices, and returns as NODES
+with RELATIONSHIPS between them in Neo4j (a graph database).
+
+NODE TYPES:
+───────────
+  :Taxpayer
+    gstin           (unique identifier, e.g. 27AABCU9603R1ZX)
+    name            (company name)
+    role            (supplier / buyer / both)
+    compliance_score (0–100, written back after reconciliation)
+    mismatch_count  (how many invoices had issues)
+    risk_tier       (High / Medium / Low)
+
+  :Invoice
+    invoice_id      (e.g. INV-20241101-0001)
+    invoice_date    
+    invoice_value   (total invoice amount in ₹)
+    taxable_value   (pre-tax value)
+    igst, cgst, sgst (tax breakdown)
+    filing_period   (e.g. 2024-11)
+    in_gstr1        (boolean: was this invoice in supplier's GSTR-1?)
+    in_gstr2b       (boolean: was this invoice in buyer's GSTR-2B?)
+    gstr1_tax_amount (tax as per supplier's GSTR-1)
+    gstr2b_tax_amount (tax as per buyer's GSTR-2B)
+    mismatch_flag   (true if reconciliation found an issue)
+    mismatch_type   (type of issue found)
+    risk_score      (integer risk score)
+    risk_tier       (High / Medium / Low)
+    explanation     (full audit explanation text)
+
+  :Return
+    return_id       (e.g. GSTR1-27AABCU9603R1ZX-2024-11)
+    return_type     (GSTR-1 or GSTR-3B)
+    filing_period   
+    gstin           
+    status          (filed / pending)
+    total_igst      (GSTR-3B only: total IGST paid)
+    itc_claimed_igst (GSTR-3B only: ITC claimed)
+
+  :IRN
+    irn             (64-character invoice reference number from IRP portal)
+    invoice_id      
+    irn_status      (active / cancelled)
+    irn_generated_date
+
+  :EWayBill
+    ewb_number      (E-Way Bill transport document number)
+    invoice_id      
+
+
+RELATIONSHIP TYPES:
+───────────────────
+  (Taxpayer)-[:SUPPLIED]->(Invoice)
+      The supplier issued this invoice. Created for every invoice in GSTR-1.
+
+  (Invoice)-[:CLAIMED_BY]->(Taxpayer)
+      The buyer is claiming ITC on this invoice. Created for GSTR-2B entries.
+
+  (Taxpayer)-[:FILED]->(Return)
+      This taxpayer filed this GST return (GSTR-1 or GSTR-3B).
+
+  (Invoice)-[:HAS_IRN]->(IRN)
+      This invoice has a valid e-Invoice reference from the IRP portal.
+
+  (Invoice)-[:HAS_EWAY_BILL]->(EWayBill)
+      This invoice has an e-Way Bill for transport of goods.
+
+WHY A GRAPH?
+  Consider this query: "Which buyers claimed ITC on invoices whose suppliers
+  filed GSTR-1 but never paid GSTR-3B for the same period?"
+
+  In SQL: This requires multiple JOINs across 4+ tables with NOT EXISTS subqueries.
+  In Neo4j Cypher:
+      MATCH (supplier:Taxpayer)-[:SUPPLIED]->(i:Invoice)-[:CLAIMED_BY]->(buyer:Taxpayer)
+      WHERE i.in_gstr1 = true
+      AND NOT EXISTS {
+          MATCH (supplier)-[:FILED]->(r:Return)
+          WHERE r.return_type = 'GSTR-3B' AND r.filing_period = i.filing_period
+      }
+  → Same logic, 6 lines, intuitively readable, graph-native.
+
+INDEXES AND CONSTRAINTS (graph/schema.py):
+  Uniqueness constraints prevent duplicate nodes (idempotent ingestion).
+  Range indexes on filing_period and status speed up filter queries.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  PART 3 — STEP 0: DATA GENERATION (tools/generate_mock_data.py)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Since we don't have real taxpayer data (it's confidential), we generate realistic
+fake GST data that matches the exact schema expected by the ingestion pipeline.
+
+How it works:
+  1. Generates a pool of supplier GSTINs and buyer GSTINs using the real Indian
+     GSTIN format: SS + 10 alphanum chars + check digit + Z + 1
+  2. Creates invoices with realistic:
+     - Invoice values (following power-law distribution — most are small)
+     - Tax slabs: 5%, 12%, 18%, 28% IGST or 9+9% CGST+SGST (intra-state)
+     - Filing periods (YYYY-MM format, spanning multiple months)
+     - IRN numbers (only for invoices above ₹5 lakh threshold)
+     - E-Way Bill numbers (for goods movement above ₹50,000)
+  3. Intentionally injects 4 types of mismatches into a subset of invoices:
+     TYPE A — claimed_not_in_gstr1: Remove invoice from GSTR-1 but keep it
+              in GSTR-2B. Buyer is claiming ITC that supplier never reported.
+     TYPE B — missing_gstr3b: Supplier has GSTR-1 entry but no GSTR-3B
+              for that period. Tax collected but never paid to government.
+     TYPE C — tax_amount_mismatch: Make GSTR-1 tax and GSTR-2B tax differ
+              by 10–30%. Classic data entry / amendment mismatch.
+     TYPE D — missing_irn: Invoice value >= ₹5 lakh but no IRN assigned.
+              Non-compliant with e-invoicing regulations.
+  4. Outputs 6 CSV files to the data/ directory.
+
+Run: python tools/generate_mock_data.py --count 200
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  PART 4 — STEP 1: GRAPH CONNECTION (graph/connection.py)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Before anything else, we need a live connection to Neo4j. The Neo4jConnection
+class is a thread-safe singleton that:
+
+  - Reads connection config from environment variables (or .env file):
+      NEO4J_URI      = bolt://localhost:7687
+      NEO4J_USER     = neo4j
+      NEO4J_PASSWORD = password123
+
+  - Creates one shared Driver instance with a connection pool (max 50 connections).
+    Multiple FastAPI requests can use the pool simultaneously without each
+    re-authenticating.
+
+  - Provides three ways to use it:
+      Neo4jConnection.run_query(cypher, params) → list of dicts
+      with Neo4jConnection.session() as session: → manual session
+      Neo4jConnection.close() → graceful shutdown
+
+  - If Neo4j is not running, gives a clear error message (not a cryptic exception).
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  PART 5 — STEP 2: SCHEMA SETUP (graph/schema.py)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Run: python run.py schema
+
+Before loading any data, we apply database-level constraints and indexes:
+
+  UNIQUENESS CONSTRAINTS (prevent duplicate nodes):
+    - :GSTIN(gstin) must be unique
+    - :Invoice(invoice_id) must be unique
+    - :IRN(irn) must be unique
+    - :EWayBill(ewb_number) must be unique
+    - :Return(return_id) must be unique
+    - :Taxpayer(gstin) must be unique
+
+  RANGE INDEXES (speed up common filter queries):
+    - Invoice.filing_period  (filter by month/period)
+    - Invoice.status         (filter by reconciliation status)
+    - Return.filing_period   
+    - Taxpayer.gstin         
+
+All constraints use "IF NOT EXISTS" — safe to re-run on an existing database.
+The verify_schema() function checks and reports how many constraints exist.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  PART 6 — STEP 3: DATA INGESTION (ingestion/load_data.py)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Run: python run.py ingest
+
+This is the ETL (Extract-Transform-Load) pipeline. It reads all CSV files and
+builds the knowledge graph in Neo4j. It is IDEMPOTENT — safe to run multiple
+times. MERGE semantics ensure duplicates are silently skipped (not re-created).
+
+STAGE 1 — Taxpayer Nodes:
+  - Reads all unique supplier GSTINs from gstr1.csv
+  - Reads all unique buyer GSTINs from gstr2b.csv
+  - Takes the union of all GSTINs
+  - For each GSTIN: MERGE (create if not exists, update if exists) a :Taxpayer node
+  - Sets role = "supplier" / "buyer" / "both" based on which datasets they appear in
+  - Sets name from a hardcoded lookup table (or generates a placeholder name)
+
+STAGE 2 — Invoice Nodes + Relationships:
+  - Gets all unique invoice IDs from both gstr1.csv and gstr2b.csv
+  - For each invoice:
+      * Creates :Invoice node with all financial fields
+      * Sets in_gstr1 = true/false (is it in supplier's return?)
+      * Sets in_gstr2b = true/false (is it in buyer's ITC claim?)
+      * Sets gstr1_tax_amount and gstr2b_tax_amount separately
+      * MERGE (supplier)-[:SUPPLIED]->(invoice)
+      * MERGE (invoice)-[:CLAIMED_BY]->(buyer)
+  - Uses GSTR-1 as master source for invoice metadata; falls back to GSTR-2B
+
+STAGE 3 — Return Nodes:
+  - Reads gstr1.csv: one GSTR-1 Return node per (supplier_gstin, filing_period)
+    → MERGE (taxpayer)-[:FILED]->(return)
+  - Reads gstr3b.csv: one GSTR-3B Return node per row
+    → MERGE (taxpayer)-[:FILED]->(return)
+
+STAGE 4 — IRN Nodes:
+  - Reads einvoice.csv
+  - Skips rows with blank/NaN IRN values (invoices below ₹5L threshold)
+  - MERGE :IRN node + MERGE (invoice)-[:HAS_IRN]->(irn)
+
+STAGE 5 — E-Way Bill Nodes:
+  - Reads ewaybill.csv
+  - MERGE :EWayBill node + MERGE (invoice)-[:HAS_EWAY_BILL]->(ewb)
+
+After ingestion, the entire GST ecosystem for all entities exists as a connected
+graph in Neo4j. You can visualise it in the Neo4j Browser at http://localhost:7474.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  PART 7 — STEP 4: RECONCILIATION ENGINE (reconciliation/engine.py)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Run: python run.py reconcile
+
+This is the heart of the project. The engine runs graph traversal queries to
+detect mismatches, scores risk, generates explanations, and writes everything
+back as properties on the Invoice nodes.
+
+PHASE 1 — Reset:
+  All Invoice nodes get mismatch_flag = false, risk_score = 0.
+  This ensures each reconciliation run starts fresh.
+
+PHASE 2 — Mismatch Detection (4 detectors):
+
+  DETECTOR 1: detect_claimed_not_in_gstr1()
+    Cypher: Find invoices where in_gstr2b = true AND in_gstr1 = false
+    Meaning: Buyer has claimed ITC, but supplier never reported this invoice.
+    This is the MOST COMMON and MOST SERIOUS mismatch type in real GST audits.
+    Legal reference: CGST Act Section 16(2)(aa) — ITC is blocked if supplier
+    hasn't filed GSTR-1.
+
+  DETECTOR 2: detect_missing_gstr3b()
+    Cypher: Multi-hop traversal:
+      Invoice(in_gstr1=true) ← [:SUPPLIED] ← Supplier
+      WHERE NOT EXISTS { Supplier -[:FILED]-> Return(GSTR-3B, same_period) }
+    Meaning: Supplier declared outward supplies in GSTR-1 but never paid that
+    tax to the government via GSTR-3B. The buyer's ITC is against unpaid tax.
+    Legal reference: CBIC Circular 183/2022, CGST Act Section 16(2)(c).
+
+  DETECTOR 3: detect_tax_amount_mismatches()
+    Cypher: Find invoices where BOTH in_gstr1 and in_gstr2b are true,
+            AND abs(gstr1_tax_amount - gstr2b_tax_amount) > 1 (₹1 tolerance)
+    Meaning: The supplier and buyer reported different tax amounts for the same
+    invoice. Could be a data entry error, amendment, or fraud.
+    Under Rule 36(4) CGST Rules, excess ITC is ineligible.
+
+  DETECTOR 4: detect_missing_irn()
+    Cypher: Find invoices where invoice_value >= 500000 AND NOT (i)-[:HAS_IRN]->(:IRN)
+    Meaning: Invoices above ₹5 lakh must have an IRN (e-Invoice) from the
+    Invoice Registration Portal (IRP). Without it, the invoice is not legally
+    valid. Reference: CBIC Notification 13/2020-Central Tax.
+
+PHASE 3 — Risk Scoring (reconciliation/risk_scoring.py):
+  Each mismatch gets a score using a rule-based additive system:
+
+    claimed_not_in_gstr1  → +50 base
+    missing_gstr3b        → +70 base  (most severe: tax was collected but not paid)
+    tax_amount_mismatch   → +40 base
+    missing_irn           → +30 base
+
+    MODIFIERS (added on top):
+    High invoice value (≥ ₹50,000) → +20
+    Repeat offender supplier        → +15 per prior mismatch (max +45 cap)
+
+  RISK TIERS:
+    0–44   → Low    (monitoring level)
+    45–84  → Medium (review required)
+    85+    → High   (immediate action needed)
+
+PHASE 4 — Explainability (reconciliation/explainability.py):
+  For each flagged invoice, generates a structured paragraph in plain English:
+    - What the mismatch is
+    - Which GST returns are involved
+    - The specific GSTINs (supplier and buyer)
+    - The filing period
+    - The tax amount at risk
+    - Exact legal reference (Section 73/74, Rule 36(4), Notification 13/2020)
+    - Remediation action required
+
+  Example for claimed_not_in_gstr1:
+    "Invoice INV-20241101-0045 claimed by buyer GSTIN 07AADCS0472N1Z1 (Delhi Tech
+    Solutions) as Input Tax Credit in GSTR-2B for period 2024-11 could not be
+    matched to any outward supply reported by supplier GSTIN 27AABCU9603R1ZX
+    (Maharashtra Metals Pvt Ltd) in their GSTR-1. This means the ITC claim of
+    ₹18,000 is not backed by the supplier's tax filing. Classified as High Risk
+    (score: 85). Action required: Buyer should request the supplier to file/amend
+    GSTR-1 to include this invoice, or reverse the ITC claim to avoid GST demand
+    with interest."
+
+PHASE 5 — Graph Write-Back:
+  Results are written BACK to the graph on the Invoice nodes:
+    i.mismatch_flag   = true
+    i.mismatch_type   = "claimed_not_in_gstr1"
+    i.risk_score      = 85
+    i.risk_tier       = "High"
+    i.explanation     = "..."
+  
+  This makes the graph the single source of truth. Any subsequent query
+  to the API or dashboard reads directly from the graph.
+
+PHASE 6 — Vendor Score Write-Back:
+  After all invoices are scored, we run an aggregation per supplier:
+    - Counts total invoices and mismatched invoices
+    - Computes compliance_score = max(0, (1 - mismatch_rate)) * 100
+    - Updates Taxpayer.compliance_score, Taxpayer.risk_tier
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  PART 8 — STEP 5: MACHINE LEARNING LAYER (ml/)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+The ML layer adds intelligence ON TOP of the rule-based reconciliation. 
+It answers questions like:
+  - "Which invoices look suspicious even if no rule was triggered?"
+  - "Is this vendor going to become non-compliant next quarter?"
+  - "Which vendors are MOST likely to cause ITC denial issues?"
+
+─── ml/features.py ───────────────────────────────────────────────────────────
+
+The feature extractor queries Neo4j and creates Pandas DataFrames for ML:
+
+  INVOICE FEATURES (for anomaly detection):
+    invoice_value     — raw invoice amount
+    total_tax         — igst + cgst + sgst
+    tax_ratio         — total_tax / invoice_value
+    in_gstr1          — 0 or 1
+    in_gstr2b         — 0 or 1
+    has_irn           — 0 or 1 (derived from HAS_IRN relationship)
+    period_num        — filing period converted to a sequential integer
+    mismatch_flag     — 0 or 1 (from reconciliation)
+    risk_score        — integer
+
+  VENDOR FEATURES (for risk prediction):
+    mismatch_rate     — mismatches / total_invoices
+    avg_risk_score    — mean risk score across vendor's invoices
+    compliance_score  — 0–100 score written by reconciliation engine
+    mismatch_count    — raw count
+    total_invoices    — total invoices supplied
+    high_risk_count   — count of invoices in "High" tier
+    missing_gstr3b_count — count of most severe mismatch type
+    avg_invoice_value — mean invoice value
+    itc_at_risk       — total tax at risk
+
+
+─── ml/anomaly_detector.py — Isolation Forest ────────────────────────────────
+
+WHAT IS ISOLATION FOREST?
+  An unsupervised ML algorithm that detects anomalies without needing labeled data.
+  The key insight: anomalies are rare and different from the majority, so they
+  require fewer random splits to isolate in a decision-tree partition.
+  Normal points need many splits because they cluster together.
+
+  Result: Each point gets an "anomaly score" — higher = more anomalous.
+
+HOW WE USE IT:
+  1. Load all invoices with their 7 feature values
+  2. Apply RobustScaler (handles outliers, typical in invoice values)
+  3. Train IsolationForest with contamination=10% (expect 10% anomalies)
+  4. Get decision_function scores (higher raw score = more normal)
+  5. Invert and normalize to [0, 1] scale (1 = most anomalous)
+  6. Flag top 10% as anomalies (is_anomaly = true)
+  7. For each flagged invoice: compute per-feature Z-scores and report WHY:
+     - "Unusually high/low invoice value"
+     - "Tax rate doesn't match standard slabs (5/12/18/28%)"
+     - "Missing from GSTR-1 in aggregate"
+     - "IRN presence pattern is anomalous"
+     - etc.
+
+WHAT IT CATCHES:
+  - Circular invoicing (suspiciously identical values across unrelated vendors)
+  - Value stuffing (unusually high invoice values for a tax bracket)
+  - Split invoicing (many small invoices just below IRN threshold of ₹5L)
+  - Invoices where tax_ratio is 23% — not matching any valid GST slab
+
+
+─── ml/vendor_predictor.py — Logistic Regression ────────────────────────────
+
+WHAT IS LOGISTIC REGRESSION?
+  A binary classification model that outputs a probability (0 to 1).
+  We use it to predict: "What is the probability this vendor will be High-risk?"
+
+WHY LOGISTIC REGRESSION (not Neural Networks or Random Forest)?
+  - Interpretable: auditors see exactly which features drive the prediction
+  - Calibrated probabilities out of the box
+  - Stable on small datasets (GST audits cover 15–50 vendors typically)
+  - No "black box" objections during legal proceedings
+
+TRAINING STRATEGY (No External Labels Needed):
+  We treat this as a semi-supervised problem:
+    compliance_score < 50  → label = 1 (high-risk)
+    compliance_score >= 50 → label = 0 (compliant)
+  These pseudo-labels come from our own rule-based reconciliation engine.
+  The model then learns which COMBINATION of features best predicts this label.
+
+OUTPUTS PER VENDOR:
+  high_risk_probability  — 0.0 to 1.0
+  risk_label_predicted   — "High" (≥70%) / "Medium" (40–70%) / "Low" (<40%)
+  model_confidence       — how certain the model is (|p - 0.5| * 2)
+  top_risk_factors       — TOP 3 features driving the prediction, with direction:
+    e.g. { feature: "mismatch_rate", value: 0.67, direction: "increasing_risk" }
+    This explains WHY the model flagged the vendor.
+
+
+─── ml/trend_analyzer.py — Quarter-over-Quarter Analysis ────────────────────
+
+This module answers: "Is this vendor getting WORSE or BETTER over time?"
+
+HOW IT WORKS:
+  1. Query each supplier's invoices grouped by filing_period (YYYY-MM)
+  2. Compute mismatch_rate = mismatches / total invoices per period
+  3. Fit a LINEAR REGRESSION slope over time (least-squares)
+  4. Classify the slope:
+       slope > +0.02  → "Deteriorating" (mismatch rate rising month over month)
+       slope < -0.02  → "Improving"     (mismatch rate falling)
+       otherwise      → "Stable"
+  5. Also computes: latest_mismatch_rate, peak_itc_at_risk, period-by-period detail
+
+PORTFOLIO VIEW:
+  Also aggregates across ALL vendors to produce:
+  - Total invoices per period
+  - Total mismatches per period
+  - Total ITC at risk per period
+  → This creates the time-series chart visible in the ML Insights page.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  PART 9 — STEP 6: REST API (api/main.py — FastAPI)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Run: uvicorn api.main:app --host 0.0.0.0 --port 8000
+
+Built with FastAPI — a modern Python web framework with automatic:
+  - OpenAPI/Swagger documentation at http://localhost:8000/docs
+  - Request validation using Pydantic models
+  - Async support for handling concurrent dashboard requests
+  - CORS enabled for all origins (so React dashboard can call it)
+
+ALL ENDPOINTS:
+
+  System:
+    GET  /health                       → Neo4j connectivity check
+
+  Core Data:
+    GET  /api/summary                  → Total invoices, mismatches, ITC at risk,
+                                         taxpayers, risk distribution
+    GET  /api/mismatches               → All flagged invoices (filterable by tier)
+    GET  /api/mismatches?tier=High     → Only High-risk mismatches
+    GET  /api/high-risk                → Quick access to High-tier invoices
+    GET  /api/invoices                 → All invoices (full audit trail data)
+
+  Vendor Risk:
+    GET  /api/vendor-risk              → All vendors with compliance scores
+    GET  /api/vendor-risk/{gstin}      → Single vendor detail (invoices + score)
+
+  Audit Trail:
+    GET  /api/audit-trail/{invoice_id} → Full history for one invoice:
+                                         GSTR-1 date, GSTR-3B date, IRN, EWB,
+                                         explanation, risk score
+
+  ML Endpoints:
+    GET  /ml/vendor-predictions        → Logistic Regression predictions per vendor
+    GET  /ml/anomalies                 → Isolation Forest results per invoice
+    GET  /ml/anomalies?only_flagged=true → Only anomalous invoices
+    GET  /ml/trends                    → Vendor trend analysis
+    GET  /ml/portfolio-trend           → Portfolio-level time-series
+
+  Admin (triggers backend processes):
+    POST /admin/ingest                 → Runs full data ingestion pipeline
+    POST /admin/reconcile              → Runs full reconciliation pass
+
+PYDANTIC MODELS ensure every response is typed, documented, and validated:
+  SummaryResponse, MismatchRecord, VendorRisk, AuditTrail,
+  MLVendorPrediction, AnomalyRecord, VendorTrend
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  PART 10 — STEP 7: REACT DASHBOARD (react-dashboard/)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Run: cd react-dashboard && npm run dev   (starts on http://localhost:5173)
+
+Built with: React 18 · Vite · Tailwind CSS · React Router · Recharts · Axios
+The Vite config proxies /api/* to http://localhost:8000 so no CORS issues.
+
+All API calls are centralized in api.jsx using axios. Helper functions:
+  fmtInr(value)  — formats numbers as ₹1.23 Cr / ₹45.67 L / ₹1,234
+  tierBadge(tier) — renders colored HTML badge (red=High, yellow=Medium, green=Low)
+
+PAGES:
+
+  1. Overview (/)
+     - Top KPI cards: Total Invoices, Mismatch Count, ITC at Risk, Unique Taxpayers
+     - Pie chart: Mismatch type distribution (how many of each type)
+     - Bar chart: Risk tier distribution (High / Medium / Low counts)
+     - Bar chart: Period-wise ITC at risk (which months had most problems)
+     - All data fetched from GET /api/summary and GET /api/mismatches
+
+  2. Mismatches (/mismatches)
+     - Full table of all flagged invoices
+     - Filter by risk tier (All / High / Medium / Low)
+     - Each row: Invoice ID, Value, Type, Period, Supplier, Buyer, Score, Tier badge
+     - Expandable row showing the full human-readable explanation text
+     - Data from GET /api/mismatches[?tier=X]
+
+  3. Vendor Risk (/vendors)
+     - Table of all supplier GSTINs ranked by compliance score
+     - Columns: GSTIN, Company Name, Compliance Score (0–100), Risk Tier,
+                Total Invoices, Mismatch Count, ITC at Risk
+     - Color-coded compliance score (green = good, red = bad)
+     - Clicking a vendor shows their individual invoice breakdown
+     - Data from GET /api/vendor-risk + GET /api/vendor-risk/{gstin}
+
+  4. Audit Trail (/audit)
+     - Full drill-down for any invoice
+     - Shows: Invoice metadata, both tax amounts (GSTR-1 vs 2B),
+              filing dates, IRN status, EWB number, risk score, explanation
+     - Allows searching by invoice ID
+     - Data from GET /api/audit-trail/{invoice_id} and GET /api/invoices
+
+  5. ML Insights (/ml)
+     - TAB 1 — Anomaly Detection:
+         Table of all invoices with anomaly scores from Isolation Forest
+         Toggle to show only flagged anomalies
+         Each row explains WHY the invoice is anomalous
+         Data from GET /ml/anomalies
+
+     - TAB 2 — Vendor Risk Predictions:
+         Logistic Regression predictions per vendor
+         Shows ML-predicted risk label vs rule-based tier
+         Model confidence score
+         Top 3 risk factors driving the prediction
+         Data from GET /ml/vendor-predictions
+
+     - TAB 3 — Compliance Trends:
+         Line charts showing mismatch_rate over time for top vendors
+         Trajectory badge: Improving / Stable / Deteriorating
+         Portfolio-level ITC at risk time series
+         Data from GET /ml/trends + GET /ml/portfolio-trend
+
+  6. Admin (/admin)
+     - Button: "Run Data Ingestion" → POST /admin/ingest
+     - Button: "Run Reconciliation" → POST /admin/reconcile
+     - Shows real-time status (loading spinner → success/failure)
+     - Allows refreshing the entire data pipeline from the browser
+
+UI COMPONENTS:
+  - Sidebar.jsx: Fixed left sidebar with navigation links and icons
+  - Background-beams: Animated diagonal beam background (visual flair)
+  - Spotlight: Mouse-following spotlight effect on hero sections
+  - Text-generate: Typewriter effect for heading animations
+  - Card, Button: Shared UI primitives with consistent styling
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  PART 11 — END-TO-END DATA FLOW (summary)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Step 1: Generate Data
+  tools/generate_mock_data.py
+      ↓
+  data/gstr1.csv, gstr2b.csv, gstr3b.csv, einvoice.csv, ewaybill.csv
+
+Step 2: Apply Schema
+  python run.py schema
+      ↓
+  Neo4j — constraints + indexes applied
+
+Step 3: Ingest Data
+  python run.py ingest  →  ingestion/load_data.py
+      ↓
+  Neo4j — :Taxpayer, :Invoice, :Return, :IRN, :EWayBill nodes
+         + [:SUPPLIED], [:CLAIMED_BY], [:FILED], [:HAS_IRN], [:HAS_EWAY_BILL] edges
+
+Step 4: Reconcile
+  python run.py reconcile  →  reconciliation/engine.py
+      ↓
+  4 Cypher traversals detect mismatches
+      ↓
+  risk_scoring.py scores each mismatch (0–100+)
+      ↓
+  explainability.py writes audit explanation
+      ↓
+  Results written BACK to Invoice nodes in Neo4j
+
+Step 5: ML Analysis (run via API)
+  api/main.py calls ml/* modules
+      ↓
+  Isolation Forest → anomaly flags per invoice
+  Logistic Regression → risk probability per vendor
+  Trend Analyzer → trajectory (Improving/Deteriorating) per vendor
+
+Step 6: API Serves Data
+  FastAPI on port 8000 responds to GET/POST requests
+  All Cypher queries in graph/queries.py read from Neo4j
+
+Step 7: Dashboard Displays
+  React app on port 5173 calls /api/* endpoints
+  Recharts renders bar/pie/line charts
+  Users see: KPIs, mismatches, vendor scores, ML insights, audit trail
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  PART 12 — TECHNOLOGY CHOICES EXPLAINED
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Neo4j (Graph Database):
+  → GST entities are naturally a graph. Suppliers connect to buyers via invoices.
+    A tax fraud network IS a graph problem — cycles, missing links, illegal paths.
+    Cypher traversals express reconciliation rules more naturally than SQL JOINs.
+
+FastAPI:
+  → Modern, async-first Python REST framework. Auto-generates OpenAPI docs.
+    Pydantic models validate all inputs/outputs, preventing type errors.
+
+Pandas:
+  → Efficient CSV reading and DataFrame operations for ML feature construction.
+    Used only during ingestion and ML feature extraction, not in the API hot path.
+
+Scikit-learn (Isolation Forest + Logistic Regression):
+  → Industry-standard ML library. No GPU required. Models are explainable.
+    IsolationForest is the go-to for unsupervised anomaly detection on tabular data.
+
+React + Vite + Tailwind:
+  → Fast development, hot module replacement, utility-first CSS.
+    Vite proxy handles API calls transparently — no CORS configuration needed.
+
+Recharts:
+  → React-native charting library. Integrates cleanly with JSX and Tailwind.
+
+Loguru:
+  → Structured logging with automatic colorization and log levels.
+    Used throughout Python backend for clear debugging messages.
+
+python-dotenv:
+  → Loads NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD from a .env file.
+    Keeps credentials out of source code.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  PART 13 — HOW TO RUN THE FULL SYSTEM
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+PREREQUISITES:
+  1. Python 3.10+ installed
+  2. Neo4j 5.x running (Docker or Desktop) on bolt://localhost:7687
+     Password: password123
+  3. Node.js 18+ installed
+
+TERMINAL 1 — Python Backend:
+  cd gst-graph-recon
+  pip install -r requirements.txt                    # one-time
+  python run.py pipeline                             # ingest + reconcile
+  set PYTHONPATH=.
+  python -m uvicorn api.main:app --host 0.0.0.0 --port 8000 --reload
+
+TERMINAL 2 — React Frontend:
+  cd gst-graph-recon/react-dashboard
+  npm install                                        # one-time
+  npm run dev                                       # starts on port 5173
+
+Then open: http://localhost:5173
+
+GENERATE FRESH DATA (optional):
+  python tools/generate_mock_data.py --count 300
+  python run.py pipeline
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  PART 14 — KEY DESIGN PRINCIPLES
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. GRAPH AS SINGLE SOURCE OF TRUTH
+   Reconciliation results are written back to the graph. The API, the dashboard,
+   and the ML layer all read from Neo4j. No separate results database needed.
+
+2. NO RAW CYPHER OUTSIDE graph/queries.py
+   All Cypher queries live in one file. This makes auditing and optimization easy.
+   The rest of the codebase uses Python function calls, not raw query strings.
+
+3. IDEMPOTENT INGESTION
+   MERGE semantics mean you can run ingestion multiple times without duplicating
+   data. Safe to re-run after adding new CSV data.
+
+4. EXPLAINABILITY FIRST
+   Every flagged invoice gets a plain-English explanation with legal references.
+   This is critical for GST audits where documentation must be human-readable.
+
+5. SEPARATION OF CONCERNS
+   graph/    — all database access
+   ingestion/ — ETL only
+   reconciliation/ — business logic only
+   ml/       — analytics only
+   api/      — routing only (no business logic)
+   react-dashboard/ — presentation only
+
+6. PARAMETERIZED QUERIES
+   All Cypher queries use $param syntax, never string interpolation.
+   This prevents Cypher injection attacks and allows query plan caching.
+
+================================================================================
+  END OF EXPLANATION
+================================================================================

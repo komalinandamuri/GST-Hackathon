@@ -1,0 +1,362 @@
+================================================================================
+        GST GRAPH RECONCILIATION ENGINE — SETUP GUIDE FOR NEW USERS
+================================================================================
+This file contains step-by-step instructions to set up and run the project
+on both Windows and macOS.
+================================================================================
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  SECTION A — WINDOWS SETUP
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+
+PREREQUISITES
+─────────────
+
+1. Install Python 3.10+
+   - Download from https://python.org
+   - IMPORTANT: Check "Add Python to PATH" during installation
+   - Verify: open Command Prompt and run → python --version
+
+2. Install Node.js 18+
+   - Download from https://nodejs.org
+   - Verify: node --version  and  npm --version
+
+3. Install Neo4j (choose one option):
+
+   Option A — Docker (Recommended):
+     - Install Docker Desktop from https://docker.com/products/docker-desktop
+     - Run this command in PowerShell:
+
+         docker run -d `
+           --name neo4j-gst `
+           -p 7474:7474 -p 7687:7687 `
+           -e NEO4J_AUTH=neo4j/password123 `
+           neo4j:5
+
+   Option B — Neo4j Desktop:
+     - Download from https://neo4j.com/download
+     - Create a new database
+     - Set password to: password123
+     - Click Start
+
+
+STEP-BY-STEP SETUP
+──────────────────
+
+Step 1: Extract the ZIP
+   Right-click the zip → Extract All → choose a folder, e.g. C:\Projects\gst-graph-recon
+
+Step 2: Configure the .env File
+   Open the file called .env inside the project folder with Notepad.
+   Make sure it contains:
+
+       NEO4J_URI=bolt://localhost:7687
+       NEO4J_USER=neo4j
+       NEO4J_PASSWORD=password123
+
+   NOTE: Change the password if you set something different during Neo4j setup.
+
+Step 3: Install Python Dependencies
+   Open PowerShell, navigate to the project folder, then run:
+
+       cd C:\Projects\gst-graph-recon
+       pip install -r requirements.txt
+
+Step 4: Generate Mock Data (SKIP if the data/ folder already has CSV files)
+
+       python tools\generate_mock_data.py --count 200
+
+Step 5: Run the Full Pipeline
+   This ingests data into Neo4j and runs reconciliation.
+
+       $env:PYTHONPATH = "."
+       python run.py pipeline
+
+   You should see no errors. If successful, data is now in Neo4j.
+
+
+RUNNING THE APPLICATION (3 terminals needed)
+────────────────────────────────────────────
+
+Open 3 separate PowerShell windows.
+
+   Terminal 1 — FastAPI Backend (the Python server):
+
+       cd C:\Projects\gst-graph-recon
+       $env:PYTHONPATH = "."
+       python -m uvicorn api.main:app --reload --host 0.0.0.0 --port 8000
+
+       Verify at: http://localhost:8000/docs  (should show Swagger UI)
+
+   Terminal 2 — React Dashboard (the main UI):
+
+       cd C:\Projects\gst-graph-recon\react-dashboard
+       npm install       ← run this only the first time
+       npm run dev
+
+       Opens at: http://localhost:5173
+
+   Terminal 3 — Streamlit Dashboard (alternative simpler UI, optional):
+
+       cd C:\Projects\gst-graph-recon
+       $env:PYTHONPATH = "."
+       python -m streamlit run dashboard/app.py
+
+       Opens at: http://localhost:8501
+
+
+QUICK VERIFICATION CHECKLIST (Windows)
+───────────────────────────────────────
+
+   [ ] Neo4j running      → http://localhost:7474 loads Neo4j Browser
+   [ ] Pipeline ran       → No errors after python run.py pipeline
+   [ ] API running        → http://localhost:8000/docs shows Swagger UI
+   [ ] React UI           → http://localhost:5173 shows dashboard
+   [ ] Data loaded        → Overview page shows KPIs, not all zeros
+
+
+COMMON ISSUES & FIXES (Windows)
+────────────────────────────────
+
+❌ ModuleNotFoundError
+   → Make sure PYTHONPATH is set before running:
+       $env:PYTHONPATH = "."
+
+❌ 'python' is not recognized
+   → Reinstall Python and check "Add to PATH" during setup
+   → Or use full path: C:\Users\YourName\AppData\Local\Programs\Python\Python3xx\python.exe
+
+❌ Neo4j Connection Failed
+   → Make sure Neo4j is STARTED before running the pipeline
+   → Check that the password in .env matches Neo4j
+
+❌ Port already in use (e.g. port 8000)
+   → Find what's using it:   netstat -ano | findstr :8000
+   → Kill it:                taskkill /PID <PID> /F
+   → Or use a different port: python -m uvicorn api.main:app --port 8001
+
+❌ npm install fails
+   → npm cache clean --force
+   → npm install
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  SECTION B — macOS SETUP
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+
+PREREQUISITES
+─────────────
+
+1. Install Homebrew (Mac's package manager)
+   Open Terminal and run:
+
+       /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+
+2. Install Python 3.10+
+
+       brew install python@3.11
+       python3 --version     ← verify
+
+3. Install Node.js 18+
+
+       brew install node
+       node --version && npm --version     ← verify
+
+4. Install Neo4j (choose one option):
+
+   Option A — Docker (Recommended):
+     - Install Docker Desktop from https://docker.com/products/docker-desktop
+     - Run:
+
+         docker run -d \
+           --name neo4j-gst \
+           -p 7474:7474 -p 7687:7687 \
+           -e NEO4J_AUTH=neo4j/password123 \
+           neo4j:5
+
+   Option B — Homebrew:
+
+       brew install neo4j
+       brew services start neo4j
+
+     Then open http://localhost:7474 and set your password to: password123
+
+   Option C — Neo4j Desktop:
+     - Download from https://neo4j.com/download
+     - Create a new database, set password to: password123
+     - Click Start
+
+
+STEP-BY-STEP SETUP
+──────────────────
+
+Step 1: Extract the ZIP
+
+       cd ~/Downloads
+       unzip gst-graph-recon.zip -d ~/Projects/
+       cd ~/Projects/gst-graph-recon
+
+Step 2: Configure the .env File
+
+       nano .env
+
+   Make sure it contains:
+
+       NEO4J_URI=bolt://localhost:7687
+       NEO4J_USER=neo4j
+       NEO4J_PASSWORD=password123
+
+   Save with Ctrl+O, then Enter, then Ctrl+X to exit.
+   NOTE: If bolt:// doesn't work, try neo4j://127.0.0.1:7687
+
+Step 3: Install Python Dependencies
+
+       cd ~/Projects/gst-graph-recon
+       pip3 install -r requirements.txt
+
+Step 4: Generate Mock Data (SKIP if the data/ folder already has CSV files)
+
+       python3 tools/generate_mock_data.py --count 200
+
+Step 5: Run the Full Pipeline
+
+       export PYTHONPATH=.
+       python3 run.py pipeline
+
+   You should see no errors. If successful, data is now in Neo4j.
+
+
+RUNNING THE APPLICATION (3 terminals needed)
+────────────────────────────────────────────
+
+Open 3 Terminal tabs (Cmd + T for a new tab).
+
+   Terminal 1 — FastAPI Backend:
+
+       cd ~/Projects/gst-graph-recon
+       export PYTHONPATH=.
+       uvicorn api.main:app --reload --host 0.0.0.0 --port 8000
+
+       Verify at: http://localhost:8000/docs
+
+   Terminal 2 — React Dashboard:
+
+       cd ~/Projects/gst-graph-recon/react-dashboard
+       npm install       ← run this only the first time
+       npm run dev
+
+       Opens at: http://localhost:5173
+
+   Terminal 3 — Streamlit Dashboard (optional):
+
+       cd ~/Projects/gst-graph-recon
+       export PYTHONPATH=.
+       streamlit run dashboard/app.py
+
+       Opens at: http://localhost:8501
+
+
+QUICK VERIFICATION CHECKLIST (macOS)
+──────────────────────────────────────
+
+   [ ] Neo4j running      → http://localhost:7474 loads Neo4j Browser
+   [ ] Pipeline ran       → No errors after python3 run.py pipeline
+   [ ] API running        → http://localhost:8000/docs shows Swagger UI
+   [ ] React UI           → http://localhost:5173 shows dashboard
+   [ ] Data loaded        → Overview page shows KPIs, not all zeros
+
+
+MAKE LIFE EASIER — ADD SHORTCUTS (macOS)
+────────────────────────────────────────
+
+Add these to ~/.zshrc so you don't retype long commands every time:
+
+       nano ~/.zshrc
+
+   Paste at the bottom:
+
+       export PYTHONPATH=.
+       alias gst-api="cd ~/Projects/gst-graph-recon && export PYTHONPATH=. && uvicorn api.main:app --reload --port 8000"
+       alias gst-ui="cd ~/Projects/gst-graph-recon/react-dashboard && npm run dev"
+       alias gst-pipeline="cd ~/Projects/gst-graph-recon && export PYTHONPATH=. && python3 run.py pipeline"
+
+   Save, then run:
+
+       source ~/.zshrc
+
+   Now you can just type:
+       gst-pipeline    → runs full data pipeline
+       gst-api         → starts the backend
+       gst-ui          → starts the frontend
+
+
+COMMON ISSUES & FIXES (macOS)
+───────────────────────────────
+
+❌ 'python' not found (only python3 works)
+   → Use python3 everywhere instead of python:
+       python3 run.py pipeline
+       python3 tools/generate_mock_data.py --count 200
+
+❌ 'pip' not found
+   → Use pip3:
+       pip3 install -r requirements.txt
+
+❌ ModuleNotFoundError
+   → Run:   export PYTHONPATH=.
+   → To make permanent:  echo 'export PYTHONPATH=.' >> ~/.zshrc && source ~/.zshrc
+
+❌ Neo4j Connection Failed
+   → Make sure Neo4j is STARTED before running the pipeline
+   → Try changing .env:   NEO4J_URI=bolt://127.0.0.1:7687
+
+❌ Port 8000 already in use
+   → Find what's using it:   lsof -i :8000
+   → Kill it:                kill -9 <PID>
+   → Or use a different port: uvicorn api.main:app --port 8001
+
+❌ npm install fails
+   → npm cache clean --force
+   → npm install
+
+❌ Apple Silicon (M1/M2/M3) pip issues
+   → pip3 install --upgrade pip
+   → pip3 install -r requirements.txt --no-cache-dir
+
+❌ Permission denied
+   → chmod +x run.py
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  SECTION C — PORTS SUMMARY (same for both Windows and macOS)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+   Service                  URL
+   ─────────────────────    ──────────────────────────────
+   Neo4j Browser            http://localhost:7474
+   FastAPI + Swagger UI     http://localhost:8000/docs
+   React Dashboard          http://localhost:5173
+   Streamlit Dashboard      http://localhost:8501
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  SECTION D — KEY DIFFERENCES: WINDOWS vs macOS CHEAT SHEET
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+   Task                      Windows (PowerShell)              macOS (Terminal)
+   ──────────────────────    ──────────────────────────────    ───────────────────────────
+   Set PYTHONPATH            $env:PYTHONPATH = "."             export PYTHONPATH=.
+   Run Python                python                            python3
+   Run pip                   pip                               pip3
+   Run pipeline              python run.py pipeline            python3 run.py pipeline
+   Kill a port               taskkill /PID <PID> /F            kill -9 <PID>
+   Find port usage           netstat -ano | findstr :8000      lsof -i :8000
+   Install packages          brew does not exist here          brew install <package>
+   Path separator            backslash \                       forward slash /
+
+================================================================================
+  END OF SETUP GUIDE
+================================================================================
